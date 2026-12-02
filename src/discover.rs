@@ -276,12 +276,22 @@ fn ios_backup(folder: &Path) -> Result<IosInputs> {
         )));
     }
     let manifest = folder.join("Manifest.db");
-    let (database, wal, shm) = ios_files(folder, &manifest).map_err(|error| {
-        Error::input(format!(
-            "cannot read {}: {error}\nThe backup may be encrypted, or WhatsApp may not be part of it.",
-            manifest.display()
-        ))
-    })?;
+    let (database, wal, shm) = match ios_files(folder, &manifest) {
+        Ok(found) => found,
+        // A readable backup that holds no WhatsApp database is not a broken manifest, and the raw
+        // "Query returned no rows" tells the person nothing they can act on.
+        Err(rusqlite::Error::QueryReturnedNoRows) => {
+            return Err(Error::input(
+                "no ChatStorage.sqlite in this backup: WhatsApp's data is not in it.\nOpen WhatsApp, make the backup again, and copy the whole folder.",
+            ))
+        }
+        Err(error) => {
+            return Err(Error::input(format!(
+                "cannot read {}: {error}\nThe backup may be encrypted, or WhatsApp may not be part of it.",
+                manifest.display()
+            )))
+        }
+    };
     Ok(IosInputs {
         root: folder.to_path_buf(),
         database,
@@ -863,6 +873,22 @@ mod tests {
             .expect("the file whose name ends with the one asked for");
         assert_eq!(std::fs::read(found).unwrap(), b"the right file");
         drop(connection);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_backup_without_whatsapp_says_so_instead_of_showing_a_query_error() {
+        let root = root("no-whatsapp");
+        write_backup(&root, &[]);
+        let error = discover(&root).unwrap_err();
+        assert!(
+            error
+                .message
+                .starts_with("no ChatStorage.sqlite in this backup"),
+            "{}",
+            error.message
+        );
+        assert_eq!(error.code, crate::error::EXIT_INPUT);
         let _ = std::fs::remove_dir_all(root);
     }
 

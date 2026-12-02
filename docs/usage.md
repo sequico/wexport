@@ -272,7 +272,7 @@ The exit code is what a script reads:
 | `was made with a password` / `with a passkey` | the key is on WhatsApp's servers, not in the file | re-enable with the 64-digit key and make a new full backup; the old files stay closed |
 | `the key does not open this backup` | wrong key, or the backup predates the current key | use the key from the screenshot; if the key was regenerated, build from a backup made after that |
 | `is an iPhone backup encrypted with a password` | "Encrypt local backup" was on | turn it off, make the backup again, run wexport on the new folder |
-| `no ChatStorage.sqlite in the backup` | WhatsApp's data is not in this phone's backup | open WhatsApp, make the backup again, and check the folder is the whole backup |
+| `no ChatStorage.sqlite in this backup` | WhatsApp's data is not in this phone's backup | open WhatsApp, make the backup again, and check the folder is the whole backup |
 | `this folder holds more than one phone backup` | the path is the parent of several device folders | point wexport at one of the folders it lists |
 | `tesseract not found` | the key was handed over as a screenshot and the reader is missing | install `tesseract`, or pass the 64 digits with `-k` |
 | `media missing` in the build summary | that file is not in the copied `Media/` — deleted on the phone, or never downloaded | nothing; the archive shows a placeholder, and the phone's own preview when it kept one |
