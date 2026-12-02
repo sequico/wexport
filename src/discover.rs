@@ -361,10 +361,19 @@ pub fn manifest_file_like(
     domain: &str,
     name: &str,
 ) -> Option<PathBuf> {
+    // The name comes from the phone's database, so `_` and `%` in it are characters, not wildcards:
+    // an unescaped `IMG_2026.jpg` also matches `IMGx2026.jpg`, and the archive would take the wrong
+    // file without a word.
+    let pattern = format!(
+        "%{}",
+        name.replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_")
+    );
     let file_id: String = manifest
         .query_row(
-            "SELECT fileID FROM Files WHERE domain = ?1 AND relativePath LIKE ?2 LIMIT 1",
-            rusqlite::params![domain, format!("%{name}")],
+            "SELECT fileID FROM Files WHERE domain = ?1 AND relativePath LIKE ?2 ESCAPE '\\' LIMIT 1",
+            rusqlite::params![domain, pattern],
             |row| row.get(0),
         )
         .ok()?;
@@ -834,6 +843,25 @@ mod tests {
         assert!(manifest_file(&connection, &root, IOS_DOMAIN, "x.jpg").is_none());
         assert!(manifest_file_like(&connection, &root, IOS_DOMAIN, "x.jpg").is_none());
         assert!(hashed_file(&root, "../../etc/passwd").is_none());
+        drop(connection);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_name_with_an_underscore_matches_only_that_name() {
+        let root = root("like-wildcards");
+        // The wrong candidate comes first in row order: without escaping, `%a_b.jpg` finds it first.
+        write_backup(
+            &root,
+            &[
+                ("Message/Media/aXb.jpg", b"the wrong file"),
+                ("Message/Media/older/aa_b.jpg", b"the right file"),
+            ],
+        );
+        let connection = rusqlite::Connection::open(root.join("Manifest.db")).unwrap();
+        let found = manifest_file_like(&connection, &root, IOS_DOMAIN, "a_b.jpg")
+            .expect("the file whose name ends with the one asked for");
+        assert_eq!(std::fs::read(found).unwrap(), b"the right file");
         drop(connection);
         let _ = std::fs::remove_dir_all(root);
     }
