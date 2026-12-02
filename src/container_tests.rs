@@ -208,6 +208,12 @@ fn the_movie_duration_is_read_in_both_versions() {
     assert_eq!(movie_duration(&no_duration), None);
     assert_eq!(movie_duration(&[]), None);
     assert_eq!(movie_duration(&v0[..12]), None, "too short to hold a time");
+
+    // A duration out of a crafted file: the milliseconds would overflow before the clamp.
+    let mut absurd = v1.clone();
+    absurd[20..24].copy_from_slice(&1u32.to_be_bytes());
+    absurd[24..32].copy_from_slice(&u64::MAX.to_be_bytes());
+    assert_eq!(movie_duration(&absurd), Some(i64::MAX));
 }
 
 // ------------------------------------------------------------------ the first sample

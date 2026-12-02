@@ -179,7 +179,9 @@ fn movie_duration(mvhd: &[u8]) -> Option<i64> {
     if timescale == 0 || duration == 0 {
         return None;
     }
-    Some((duration * 1000 / timescale).min(i64::MAX as u64) as i64)
+    // The duration comes out of the file: a crafted one must not overflow the multiply, and the
+    // clamp is what the millisecond field can carry.
+    Some((duration.saturating_mul(1000) / timescale).min(i64::MAX as u64) as i64)
 }
 
 /// The track header ends with the track's display width and height, in 16.16 fixed point.
