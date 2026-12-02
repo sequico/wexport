@@ -82,8 +82,9 @@ kind of folder.
 wexport ~/whatsapp/phone-copy
 ```
 
-It finds the backup wherever the copy put it, asks for the key when it cannot find `key.png`,
-`key.txt` or `encrypted_backup.key` beside it, and lists the chats with a code each:
+It finds the backup wherever the copy put it, looks for the key beside it and then in this folder — a
+`key.png`/`key.jpg` screenshot, `key.txt`, or `encrypted_backup.key` — asks for it when none is there,
+and lists the chats with a code each:
 
 ```
   #  last event                     msgs  media      size  chat
