@@ -190,49 +190,68 @@ fn event_value(event: &Event) -> Value {
 mod tests {
     use super::*;
 
+    fn alice() -> ChatRow {
+        ChatRow {
+            code: 1,
+            name: "Alice".into(),
+            messages: 4,
+            media: 2,
+            bytes: 100,
+            last: "2026-12-01 10:00:00 +01:00".into(),
+        }
+    }
+
     #[test]
-    fn every_event_carries_its_kind_and_the_published_fields() {
-        let events = [
-            Event::Found {
-                source: "android",
-                path: "/tmp/phone".into(),
-                chats: 3,
-            },
-            Event::ChatList(vec![ChatRow {
-                code: 1,
-                name: "Alice".into(),
-                messages: 4,
-                media: 2,
-                bytes: 100,
-                last: "2026-12-01 10:00:00 +01:00".into(),
-            }]),
-            Event::Progress {
-                label: "1. Alice".into(),
-                done: 1,
-                total: 2,
-            },
-            Event::Diagnostic("media: path=Some(file_path)".into()),
-            Event::Warning("careful".into()),
-            Event::Failure("broken".into()),
-            Event::Finished(Finished {
-                archives: 1,
-                skipped: 0,
-                messages: 4,
-                media: 2,
-                missing: Some(1),
-                failures: 0,
-                bytes: 100,
-                path: "/tmp/out".into(),
-                seconds: 1.25,
-            }),
+    fn every_event_carries_its_kind_and_exactly_the_published_fields() {
+        let events: [(Event, &[&str]); 7] = [
+            (
+                Event::Found {
+                    source: "android",
+                    path: "/tmp/phone".into(),
+                    chats: 3,
+                },
+                &["chats", "kind", "path", "source"],
+            ),
+            (Event::ChatList(vec![alice()]), &["chats", "kind"]),
+            (
+                Event::Progress {
+                    label: "1. Alice".into(),
+                    done: 1,
+                    total: 2,
+                },
+                &["done", "kind", "label", "total"],
+            ),
+            (
+                Event::Diagnostic("media: path=Some(file_path)".into()),
+                &["kind", "message"],
+            ),
+            (Event::Warning("careful".into()), &["kind", "message"]),
+            (Event::Failure("broken".into()), &["kind", "message"]),
+            (
+                Event::Finished(Finished {
+                    archives: 1,
+                    skipped: 0,
+                    messages: 4,
+                    media: 2,
+                    missing: Some(1),
+                    failures: 0,
+                    bytes: 100,
+                    path: "/tmp/out".into(),
+                    seconds: 1.25,
+                }),
+                &[
+                    "archives", "bytes", "failures", "kind", "media", "messages", "missing",
+                    "path", "seconds", "skipped",
+                ],
+            ),
         ];
         let kinds: Vec<String> = events
             .iter()
-            .map(|event| {
+            .map(|(event, _)| {
                 let value = event_value(event);
-                let parsed: Value =
-                    serde_json::from_str(&value.to_string()).expect("one JSON object");
-                parsed["kind"].as_str().expect("a kind").to_string()
+                // A line a script can parse: the serialised form is valid JSON, not just an object.
+                serde_json::from_str::<Value>(&value.to_string()).expect("one JSON object");
+                value["kind"].as_str().expect("a kind").to_string()
             })
             .collect();
         assert_eq!(
@@ -246,8 +265,32 @@ mod tests {
                 "failure",
                 "finished"
             ]
+            .map(String::from)
         );
-        let finished = event_value(&events[6]);
+        for (event, expected) in &events {
+            let value = event_value(event);
+            let mut names: Vec<&str> = value
+                .as_object()
+                .expect("one object")
+                .keys()
+                .map(String::as_str)
+                .collect();
+            names.sort_unstable();
+            assert_eq!(names, *expected, "the field names are the -j contract");
+        }
+        let row = &event_value(&events[1].0)["chats"][0];
+        let mut names: Vec<&str> = row
+            .as_object()
+            .expect("a row object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        names.sort_unstable();
+        assert_eq!(
+            names,
+            ["bytes", "code", "last", "media", "messages", "name"]
+        );
+        let finished = event_value(&events[6].0);
         assert_eq!(finished["seconds"], 1.25);
         assert_eq!(finished["missing"], 1);
     }
@@ -266,15 +309,8 @@ mod tests {
 
     #[test]
     fn the_list_row_keeps_numbers_as_numbers() {
-        let value = event_value(&Event::ChatList(vec![ChatRow {
-            code: 2,
-            name: "Bob".into(),
-            messages: 10,
-            media: 3,
-            bytes: 1234,
-            last: String::new(),
-        }]));
-        assert_eq!(value["chats"][0]["code"], 2);
-        assert_eq!(value["chats"][0]["bytes"], 1234);
+        let value = event_value(&Event::ChatList(vec![alice()]));
+        assert_eq!(value["chats"][0]["code"], 1);
+        assert_eq!(value["chats"][0]["bytes"], 100);
     }
 }

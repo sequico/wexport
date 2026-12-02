@@ -218,6 +218,24 @@ The rules that decide most mistakes:
 - **`-j` and `-q` compose** — the JSON is a result, not chatter. **`-j` and `-d` compose too**: the
   diagnostics become events of the same stream.
 
+### What `-j` emits
+
+One object per line, `kind` first. The field names are the contract a script reads: a field may be
+added later, none is renamed.
+
+| `kind` | Fields |
+|---|---|
+| `found` | `source` (`android` or `iphone`), `path`, `chats` |
+| `chat_list` | `chats`: an array of `{code, name, messages, media, bytes, last}` |
+| `progress` | `label`, `done`, `total` — media files of the chat being built |
+| `diagnostic` | `message`, only with `-d` |
+| `warning` | `message` |
+| `failure` | `message` — a media file that could not be processed |
+| `finished` | `archives`, `skipped`, `messages`, `media`, `missing` (`null` when the run did not look), `failures`, `bytes`, `path`, `seconds` |
+
+A failure is not an error: the line says which file failed and the exit code is `4`. An error that
+stops the run goes to stderr with its code, and no `finished` line follows it.
+
 | Command | What it does |
 |---|---|
 | `wexport ~/whatsapp/phone-copy` | every chat, newest first |
