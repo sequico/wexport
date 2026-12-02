@@ -115,7 +115,8 @@ pub struct Msgstore {
     /// Where the copied app folder lives, and its media tree when it is a separate folder.
     copy_root: PathBuf,
     media_root: Option<PathBuf>,
-    has_thumbnails: bool,
+    /// The column `message_thumbnail` is keyed by, when this schema can show previews at all.
+    m_thumb_key: Option<String>,
 }
 
 impl Msgstore {
@@ -167,11 +168,15 @@ impl Msgstore {
             reactions: HashMap::new(),
             copy_root: copy_root.to_path_buf(),
             media_root: media_root.map(Path::to_path_buf),
-            has_thumbnails: false,
+            m_thumb_key: None,
             tables,
             con,
         };
-        store.has_thumbnails = store.pick("message_thumbnail", &["thumbnail"]).is_some();
+        // A preview needs the blob column and the key that ties it to a message; both are probed.
+        store.m_thumb_key = match store.pick("message_thumbnail", &["thumbnail"]) {
+            Some(_) => store.pick("message_thumbnail", &["message_row_id", "message_id"]),
+            None => None,
+        };
 
         store.c_id = store.require("message", &["_id"])?;
         store.c_ts = store.require("message", &["timestamp"])?;
@@ -202,8 +207,8 @@ impl Msgstore {
         store.m_caption = store.pick("message_media", &["caption", "media_caption"]);
 
         store.load_chats()?;
-        store.revoked = store.id_set("message_revoked", "message_row_id");
-        store.systems = store.id_set("message_system", "message_row_id");
+        store.revoked = store.id_set("message_revoked");
+        store.systems = store.id_set("message_system");
         store.load_media_rows()?;
         store.load_vcards()?;
         store.load_reactions()?;
@@ -242,13 +247,11 @@ impl Msgstore {
         })
     }
 
-    fn id_set(&self, table: &str, column: &str) -> HashSet<i64> {
-        if !self.tables.contains(table) {
+    /// The message ids of a table keyed by message, under whichever name this schema gives the key.
+    fn id_set(&self, table: &str) -> HashSet<i64> {
+        let Some(column) = self.pick(table, &["message_row_id", "message_id"]) else {
             return HashSet::new();
-        }
-        if !self.columns_of(table).iter().any(|name| name == column) {
-            return HashSet::new();
-        }
+        };
         let mut statement = match self
             .con
             .prepare(&format!("SELECT \"{column}\" FROM \"{table}\""))
@@ -583,8 +586,8 @@ impl Msgstore {
                 self.c_id, self.c_ts, self.c_from_me, self.c_text, self.c_sender_row
             ),
             format!(
-                "media: path={:?} mime={:?} bytes={:?} thumbnails={}",
-                self.m_path, self.m_mime, self.m_bytes, self.has_thumbnails
+                "media: path={:?} mime={:?} bytes={:?} thumbnails={:?}",
+                self.m_path, self.m_mime, self.m_bytes, self.m_thumb_key
             ),
             format!("chats: {}", self.chats.len()),
         ]
@@ -871,12 +874,12 @@ impl Msgstore {
 
     /// The preview the phone keeps beside the message, for a media file that may no longer exist.
     fn thumbnail_of(&self, message_id: i64) -> Option<Vec<u8>> {
-        if !self.has_thumbnails {
-            return None;
-        }
+        let key = self.m_thumb_key.as_deref()?;
         let mut statement = self
             .con
-            .prepare("SELECT thumbnail FROM message_thumbnail WHERE message_row_id = ?1")
+            .prepare(&format!(
+                "SELECT thumbnail FROM message_thumbnail WHERE \"{key}\" = ?1"
+            ))
             .ok()?;
         statement
             .query_row(rusqlite::params![message_id], |row| {
@@ -1275,6 +1278,53 @@ mod tests {
             media_kind(&row("Media/x.pdf", "", "application/pdf"), None),
             "document"
         );
+    }
+
+    #[test]
+    fn a_preview_a_revoke_and_a_system_row_are_found_under_either_key_name() {
+        let path = std::env::temp_dir().join(format!(
+            "wexport-keys-{}-{}.db",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_file(&path);
+        let con = Connection::open(&path).unwrap();
+        con.execute_batch(
+            "CREATE TABLE message (_id INTEGER PRIMARY KEY, key_remote_jid TEXT, timestamp INTEGER,
+                 from_me INTEGER, data TEXT, media_wa_type INTEGER);
+             CREATE TABLE message_media (message_id INTEGER, file_path TEXT, mime_type TEXT);
+             CREATE TABLE message_revoked (message_id INTEGER);
+             CREATE TABLE message_system (message_id INTEGER);
+             CREATE TABLE message_thumbnail (message_id INTEGER, thumbnail BLOB);
+             INSERT INTO message VALUES
+                 (1, '393331234567@s.whatsapp.net', 1000, 0, 'gone', 0),
+                 (2, '393331234567@s.whatsapp.net', 2000, 0, 'joined', 0),
+                 (3, '393331234567@s.whatsapp.net', 3000, 1, NULL, 1);
+             INSERT INTO message_media VALUES (3, 'Media/x.jpg', 'image/jpeg');
+             INSERT INTO message_revoked VALUES (1);
+             INSERT INTO message_system VALUES (2);
+             INSERT INTO message_thumbnail VALUES (3, X'ffd8ff01');",
+        )
+        .unwrap();
+        drop(con);
+        let store = open(&path);
+        let messages = store
+            .messages(&store.chat_stats().unwrap()[0].chat)
+            .unwrap();
+        let by_id = |id: i64| messages.iter().find(|message| message.id == id).unwrap();
+        assert_eq!(by_id(1).kind, "deleted");
+        assert_eq!(by_id(2).kind, "system");
+        assert_eq!(
+            by_id(3)
+                .media
+                .as_ref()
+                .and_then(|media| media.thumbnail.clone()),
+            Some(vec![0xFF, 0xD8, 0xFF, 0x01])
+        );
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

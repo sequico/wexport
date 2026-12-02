@@ -79,31 +79,15 @@ impl From<serde_json::Error> for Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// The install command for the platforms the project supports, one line each.
-pub fn install_hints(name: &str) -> String {
-    let (debian, fedora, arch, windows) = if name == "tesseract" {
-        (
-            "sudo apt install tesseract-ocr",
-            "sudo dnf install tesseract",
-            "sudo pacman -S tesseract",
-            "winget install UB-Mannheim.TesseractOCR",
-        )
-    } else {
-        (
-            "sudo apt install <the tool>",
-            "sudo dnf install <the tool>",
-            "sudo pacman -S <the tool>",
-            "winget install <the tool>",
-        )
-    };
-    format!("  Debian/Ubuntu   {debian}\n  Fedora/RHEL     {fedora}\n  Arch            {arch}\n  Windows         {windows}")
-}
-
-pub fn missing_binary(name: &str) -> Error {
-    Error::dependency(format!(
-        "{name} not found on PATH.\n{}\nThen re-run the same command.",
-        install_hints(name)
-    ))
+/// The install command for `tesseract`, the one optional tool, one line per platform.
+pub fn install_hints() -> String {
+    format!(
+        "  Debian/Ubuntu   {}\n  Fedora/RHEL     {}\n  Arch            {}\n  Windows         {}",
+        "sudo apt install tesseract-ocr",
+        "sudo dnf install tesseract",
+        "sudo pacman -S tesseract",
+        "winget install UB-Mannheim.TesseractOCR"
+    )
 }
 
 #[cfg(test)]
@@ -111,18 +95,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tesseract_has_its_own_install_lines_and_nothing_else_does() {
-        let tesseract = install_hints("tesseract");
-        assert!(tesseract.contains("tesseract-ocr"));
-        let other = install_hints("some-other-tool");
-        assert!(!other.contains("tesseract"));
-        assert!(other.contains("<the tool>"));
-    }
-
-    #[test]
-    fn a_missing_binary_is_a_dependency_failure() {
-        let error = missing_binary("tesseract");
-        assert_eq!(error.code, EXIT_DEPENDENCY);
-        assert!(error.message.contains("tesseract-ocr"));
+    fn the_install_lines_name_the_package_and_the_windows_build() {
+        let hints = install_hints();
+        assert!(hints.contains("tesseract-ocr"));
+        assert!(hints.contains("UB-Mannheim.TesseractOCR"));
+        assert!(hints.contains("pacman -S tesseract"));
     }
 }

@@ -104,27 +104,10 @@ pub fn build_chat(
     let clock = context.clock;
     let chat = &stat.chat;
     let archive = context.out_root.join(archive_name(chat, stat, clock));
-    // The name carries the date of the last message, so a rebuild after new messages lands in a new
-    // folder: the previous copy of this same chat is removed, or the user keeps two of everything.
-    // A renamed chat has a new name in the folder and keeps its old copy.
-    let previous = format!("-{}", slug(chat));
-    if let Ok(entries) = std::fs::read_dir(context.out_root) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let same_chat = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .map(|name| name.ends_with(&previous))
-                .unwrap_or(false);
-            if same_chat && path != archive && path.is_dir() {
-                let _ = std::fs::remove_dir_all(&path);
-            }
-        }
-    }
-    std::fs::create_dir_all(&archive)?;
-    // No stale chunk from a previous run: a month that no longer exists in the chat must not stay
-    // loadable behind the viewer's back.
-    let _ = std::fs::remove_dir_all(archive.join("data"));
+    // The build writes into a hidden sibling and takes the archive's name only when it is complete:
+    // a failed rebuild leaves the copy the user already had, whole.
+    let staging = Staging::start(context.out_root, &archive)?;
+    let target = staging.path().to_path_buf();
 
     let mut summary = Summary {
         archive: archive.clone(),
@@ -143,13 +126,13 @@ pub fn build_chat(
     let bar = Arc::new(Mutex::new(
         context.report.bar(bar_label, stat.media_count as usize),
     ));
-    let data = archive.join("data");
+    let data = target.join("data");
     let mut writer = chunks::Writer::new(&data, chunks::MAX_RECORDS)?;
     let mut people: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut keep: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut batch: Vec<Message> = Vec::with_capacity(BATCH);
 
-    store.each_message(chat, &mut |message| {
+    let outcome = store.each_message(chat, &mut |message| {
         batch.push(message);
         if batch.len() >= BATCH {
             flush(
@@ -159,11 +142,13 @@ pub fn build_chat(
                 &mut people,
                 &mut keep,
                 context,
+                &target,
                 &bar,
             )?;
         }
         Ok(())
-    })?;
+    });
+    outcome?;
     flush(
         &mut batch,
         &mut writer,
@@ -171,6 +156,7 @@ pub fn build_chat(
         &mut people,
         &mut keep,
         context,
+        &target,
         &bar,
     )?;
     if let Ok(mut bar) = bar.lock() {
@@ -178,9 +164,9 @@ pub fn build_chat(
     }
 
     if summary.messages == 0 {
-        // A rebuild after the messages were deleted on the phone must not leave the old folder
-        // behind: it would still show a conversation the user no longer has.
-        let _ = std::fs::remove_dir_all(&archive);
+        // A chat whose messages were deleted on the phone must not keep its old folder: it would
+        // still show a conversation the user no longer has.
+        remove_chat_folders(context.out_root, chat);
         summary.empty = true;
         return Ok(summary);
     }
@@ -205,13 +191,72 @@ pub fn build_chat(
         "last": stamp(clock, summary.last_ts),
     });
     writer.finish(manifest)?;
-    std::fs::write(archive.join("index.html"), INDEX_HTML)?;
-    std::fs::write(archive.join("app.js"), APP_JS)?;
-    std::fs::write(archive.join("app.css"), APP_CSS)?;
-    write_readme(&archive, &summary, clock, context.app_version)?;
-    prune(&archive, &keep)?;
-    summary.bytes = tree_bytes(&archive);
+    std::fs::write(target.join("index.html"), INDEX_HTML)?;
+    std::fs::write(target.join("app.js"), APP_JS)?;
+    std::fs::write(target.join("app.css"), APP_CSS)?;
+    write_readme(&target, &summary, clock, context.app_version)?;
+    prune(&target, &keep)?;
+    summary.bytes = tree_bytes(&target);
+
+    // The previous copy of this chat goes only now, and the finished build takes its name.
+    remove_chat_folders(context.out_root, chat);
+    std::fs::rename(staging.path(), &archive)?;
+    staging.commit();
     Ok(summary)
+}
+
+/// The folder a build writes into. Dropped without `commit`, it takes itself away, so an interrupted
+/// or failed build leaves neither a half-written archive nor a stray folder.
+struct Staging {
+    path: PathBuf,
+    keep: bool,
+}
+
+impl Staging {
+    fn start(out_root: &Path, archive: &Path) -> Result<Self> {
+        let name = archive
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("archive");
+        let path = out_root.join(format!(".{name}.building-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path)?;
+        Ok(Staging { path, keep: false })
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn commit(mut self) {
+        self.keep = true;
+    }
+}
+
+impl Drop for Staging {
+    fn drop(&mut self) {
+        if !self.keep {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
+/// Remove every folder of this chat, whatever date the previous build gave it.
+fn remove_chat_folders(out_root: &Path, chat: &Chat) {
+    let previous = format!("-{}", slug(chat));
+    if let Ok(entries) = std::fs::read_dir(out_root) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let same_chat = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map(|name| name.ends_with(&previous))
+                .unwrap_or(false);
+            if same_chat && path.is_dir() {
+                let _ = std::fs::remove_dir_all(&path);
+            }
+        }
+    }
 }
 
 /// Media for one batch, then the records for that batch. Memory is the batch, not the chat.
@@ -223,12 +268,13 @@ fn flush(
     people: &mut std::collections::HashSet<String>,
     keep: &mut std::collections::HashSet<String>,
     context: &BuildContext<'_>,
+    target: &Path,
     bar: &Arc<Mutex<Bar>>,
 ) -> Result<()> {
     if batch.is_empty() {
         return Ok(());
     }
-    let prepared = prepare_media(batch, &summary.archive, context.jobs, bar)?;
+    let prepared = prepare_media(batch, target, context.jobs, bar)?;
     for message in batch.drain(..) {
         let result = prepared.get(&message.id);
         if let Some(Prepared { row, failure }) = result {
@@ -746,6 +792,95 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// A store that answers with one message and then fails, the way a corrupt database does.
+    struct Failing {
+        stat: ChatStat,
+    }
+
+    impl crate::source::Store for Failing {
+        fn chat_stats(&self) -> Result<Vec<ChatStat>> {
+            Ok(vec![self.stat.clone()])
+        }
+
+        fn each_message(
+            &self,
+            _chat: &Chat,
+            sink: &mut dyn FnMut(Message) -> Result<()>,
+        ) -> Result<()> {
+            sink(Message {
+                id: 1,
+                ts: 1_000,
+                from_me: false,
+                kind: "text".into(),
+                text: "half a chat".into(),
+                sender: None,
+                quoted_id: None,
+                edited: false,
+                revoked: false,
+                status: None,
+                payload: None,
+                media: None,
+                reactions: Vec::new(),
+            })?;
+            Err(Error::input("the database stopped answering"))
+        }
+
+        fn media_counts(&self) -> Result<(i64, i64)> {
+            Ok((0, 0))
+        }
+
+        fn integrity_check(&self) -> Result<()> {
+            Ok(())
+        }
+
+        fn diagnostics(&self) -> Vec<String> {
+            Vec::new()
+        }
+    }
+
+    #[test]
+    fn a_build_that_fails_leaves_the_previous_archive_whole() {
+        let root = scratch("staging");
+        let stat = stat("Alice", 1_000);
+        let archive = root.join(archive_name(&stat.chat, &stat, &utc()));
+        std::fs::create_dir_all(&archive).unwrap();
+        std::fs::write(archive.join("README.txt"), b"the copy the user already had").unwrap();
+
+        let clock = utc();
+        let report = Report::new(false, false, false);
+        let context = BuildContext {
+            out_root: &root,
+            clock: &clock,
+            app_version: "2.26.34.7",
+            jobs: 1,
+            report: &report,
+        };
+        let store = Failing { stat: stat.clone() };
+        let error = build_chat(&store, &stat, &context, "test").unwrap_err();
+        assert!(
+            error.message.contains("stopped answering"),
+            "{}",
+            error.message
+        );
+
+        assert_eq!(
+            std::fs::read(archive.join("README.txt")).unwrap(),
+            b"the copy the user already had",
+            "a failed rebuild does not touch the archive that was there"
+        );
+        let leftovers: Vec<String> = std::fs::read_dir(&root)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .filter(|name| name.contains(".building-"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "a failed build leaves no folder behind: {leftovers:?}"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[test]
     fn a_build_reports_every_failure_but_keeps_twenty_samples() {
         let root = scratch("failures");
@@ -818,6 +953,7 @@ mod tests {
                 &mut std::collections::HashSet::new(),
                 &mut std::collections::HashSet::new(),
                 &context,
+                &archive,
                 &bar,
             )
             .unwrap();

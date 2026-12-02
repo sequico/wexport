@@ -72,7 +72,7 @@ fn read_from_image(path: &Path) -> Result<[u8; 32]> {
         .map_err(|_| {
             Error::dependency(format!(
                 "tesseract not found on PATH, needed to read the key from a screenshot.\n{}\nOr type the 64 hex digits instead of passing an image.",
-                crate::error::install_hints("tesseract")
+                crate::error::install_hints()
             ))
         })?;
     if !output.status.success() {

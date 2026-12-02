@@ -218,6 +218,24 @@ The rules that decide most mistakes:
 - **`-j` and `-q` compose** — the JSON is a result, not chatter. **`-j` and `-d` compose too**: the
   diagnostics become events of the same stream.
 
+### What `-j` emits
+
+One object per line, `kind` first. The field names are the contract a script reads: a field may be
+added later, none is renamed.
+
+| `kind` | Fields |
+|---|---|
+| `found` | `source` (`android` or `iphone`), `path`, `chats` |
+| `chat_list` | `chats`: an array of `{code, name, messages, media, bytes, last}` |
+| `progress` | `label`, `done`, `total` — media files of the chat being built |
+| `diagnostic` | `message`, only with `-d` |
+| `warning` | `message` |
+| `failure` | `message` — a media file that could not be processed |
+| `finished` | `archives`, `skipped`, `messages`, `media`, `missing` (`null` when the run did not look), `failures`, `bytes`, `path`, `seconds` |
+
+A failure is not an error: the line says which file failed and the exit code is `4`. An error that
+stops the run goes to stderr with its code, and no `finished` line follows it.
+
 | Command | What it does |
 |---|---|
 | `wexport ~/whatsapp/phone-copy` | every chat, newest first |
@@ -254,7 +272,7 @@ The exit code is what a script reads:
 | `was made with a password` / `with a passkey` | the key is on WhatsApp's servers, not in the file | re-enable with the 64-digit key and make a new full backup; the old files stay closed |
 | `the key does not open this backup` | wrong key, or the backup predates the current key | use the key from the screenshot; if the key was regenerated, build from a backup made after that |
 | `is an iPhone backup encrypted with a password` | "Encrypt local backup" was on | turn it off, make the backup again, run wexport on the new folder |
-| `no ChatStorage.sqlite in the backup` | WhatsApp's data is not in this phone's backup | open WhatsApp, make the backup again, and check the folder is the whole backup |
+| `no ChatStorage.sqlite in this backup` | WhatsApp's data is not in this phone's backup | open WhatsApp, make the backup again, and check the folder is the whole backup |
 | `this folder holds more than one phone backup` | the path is the parent of several device folders | point wexport at one of the folders it lists |
 | `tesseract not found` | the key was handed over as a screenshot and the reader is missing | install `tesseract`, or pass the 64 digits with `-k` |
 | `media missing` in the build summary | that file is not in the copied `Media/` — deleted on the phone, or never downloaded | nothing; the archive shows a placeholder, and the phone's own preview when it kept one |

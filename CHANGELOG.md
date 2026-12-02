@@ -2,6 +2,11 @@
 
 One line per release. The detailed history is `git log`.
 
+## Unreleased
+
+- A rebuild that fails leaves the archive that was already there, instead of the chat with neither.
+- A backup that holds no WhatsApp database now says which file it looked for, and what to do.
+
 ## 2.0.0
 
 - iPhone local backups (Finder/iTunes, unencrypted) and an extracted `ChatStorage.sqlite` open beside
