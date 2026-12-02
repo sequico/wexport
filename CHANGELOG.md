@@ -2,10 +2,14 @@
 
 One line per release. The detailed history is `git log`.
 
-## Unreleased
+## 2.0.1
 
 - A rebuild that fails leaves the archive that was already there, instead of the chat with neither.
 - A backup that holds no WhatsApp database now says which file it looked for, and what to do.
+- A media file is looked up by its exact name, so one with an underscore in it can no longer be
+  confused with another.
+- The `-j` events and their fields are listed in the usage page, and a test keeps them from being
+  renamed.
 
 ## 2.0.0
 
