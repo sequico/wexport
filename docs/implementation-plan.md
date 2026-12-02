@@ -321,9 +321,10 @@ Decisions worth stating:
 ```
 
 The date is the last message in the chat and the slug is the chat name plus four hex digits of its
-jid. A rebuild after new messages therefore names a new folder: the build removes the previous folder
-of the same chat first, so one chat never leaves two copies behind. A chat renamed on the phone keeps
-the folder under its earlier name.
+jid. A rebuild after new messages therefore names a new folder: the new copy is written beside it and
+takes the old one's place only when it is complete, so one chat never leaves two copies behind and a
+build that fails keeps the copy the user already had. A chat renamed on the phone keeps the folder
+under its earlier name.
 
 The archive is opened with `file://`, which is a hostile environment and decides most of the design:
 
